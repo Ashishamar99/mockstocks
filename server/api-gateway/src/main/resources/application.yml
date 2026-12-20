@@ -1,0 +1,49 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    discovery:
+      client:
+        simple:
+          instances:
+            stream-gateway:
+              - uri: ${STREAM_GATEWAY_1_URI:http://localhost:8084}
+              - uri: ${STREAM_GATEWAY_2_URI:http://localhost:8085}
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: user-service
+              uri: ${USER_SERVICE_URI:http://localhost:8082}
+              predicates:
+                - Path=/api/auth/**,/api/users/**,/api/watchlist/**
+            - id: market-data-service
+              uri: ${MARKET_DATA_URI:http://localhost:8083}
+              predicates:
+                - Path=/api/symbols/**,/api/prices/**
+            - id: stream-gateway
+              uri: lb://stream-gateway
+              predicates:
+                - Path=/ws/stream
+            - id: web-client
+              uri: ${WEB_CLIENT_URI:http://localhost:8081}
+              predicates:
+                - Path=/**
+
+mockstocks:
+  jwt:
+    secret: ${JWT_SECRET:dev-only-secret-change-me-at-least-32-bytes!!}
+
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  tracing:
+    sampling:
+      probability: 1.0

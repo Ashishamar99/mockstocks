@@ -1,0 +1,143 @@
+# MockStocks
+
+A real-time stock-tick proof of concept: a mock exchange emits ~1,000 ticks per second across 1,000 symbols.
+Users register, build a watchlist (up to 100 symbols) and see live prices over a WebSocket.
+
+- Design, APIs and the scalability write-up: [docs/DESIGN.md](docs/DESIGN.md)
+- `server/`: Maven multi-module backend (Java 25, Spring Boot 4.2.1, Spring Cloud 2026.0.1)
+- `client/web-client/`: Spring Boot app serving the browser UI (plain HTML/JS), built and run on its own
+
+> **Status:** the tick pipeline works (exchange-simulator → ingest-service → Kafka `ticks`).
+> The other services are scaffolds, built step by step (DESIGN.md §14).
+
+## See the tick pipeline
+
+With the `infra` profile up, start `exchange-simulator` and `ingest-service`, then open Kafka UI
+(http://localhost:8090) → Topics → `ticks`. About 1,000 messages/s arrive, keyed by symbol. Every 10 s ingest logs
+`stats: received=… (1000/s) published=… gaps=… feedLagMs(…)`, and 1 tick in 1,000 is logged with its trace ID at
+both the `received` and `published` steps.
+
+## Services and ports
+
+| Service | Port | Notes |
+|---|---|---|
+| api-gateway | **8080** | Open the app here: http://localhost:8080 |
+| web-client | 8081 | Static UI, reached through api-gateway |
+| user-service | 8082 | Register, login, watchlist |
+| market-data-service | 8083 | Symbols, latest prices, tick history |
+| stream-gateway | 8084, 8085 | Client WebSockets (2 instances) |
+| ingest-service | 8086 | Exchange feed → Kafka |
+| exchange-simulator | 8087 | WS feed at `/feed` |
+| Kafka UI | **8090** | http://localhost:8090 |
+| Kafka | 9092 | From the host; containers use `kafka:29092` |
+| Postgres | 5432 | db/user/password: `mockstocks` |
+| Redis | 6379 | |
+
+## Prerequisites
+
+- **JDK 25** and **Maven 3.9+**
+- **Docker Desktop**, or **Podman with a compose provider**. Podman alone isn't enough: `podman compose` needs
+  `docker-compose` or `podman-compose` on the PATH (for example `brew install docker-compose`). With Podman, use
+  `podman compose` wherever this README says `docker compose`.
+
+## Quick start: everything in containers
+
+```bash
+docker compose --profile all up -d --build
+```
+
+Then open http://localhost:8080 (the app) and http://localhost:8090 (Kafka UI).
+
+Stop everything (add `-v` to also delete the Postgres data):
+
+```bash
+docker compose --profile all down
+```
+
+## Development: infra in containers, services from IntelliJ or Maven
+
+1. Start Kafka, Kafka UI, Postgres and Redis. This also creates the Kafka topics `ticks` and `watchlist-events`:
+
+   ```bash
+   docker compose --profile infra up -d
+   ```
+
+2. Build the server modules:
+
+   ```bash
+   cd server && mvn clean install
+   ```
+
+3. Start the services, each in its own terminal from the repository root, or as IntelliJ run configurations
+   with the working directory set to the repository root so logs land in `./logs`:
+
+   ```bash
+   mvn -f server/exchange-simulator spring-boot:run
+   ```
+   ```bash
+   mvn -f server/ingest-service spring-boot:run
+   ```
+   ```bash
+   mvn -f server/market-data-service spring-boot:run
+   ```
+   ```bash
+   mvn -f server/user-service spring-boot:run
+   ```
+   ```bash
+   mvn -f server/stream-gateway spring-boot:run
+   ```
+   ```bash
+   SERVER_PORT=8085 INSTANCE_ID=sg-2 mvn -f server/stream-gateway spring-boot:run
+   ```
+   ```bash
+   mvn -f server/api-gateway spring-boot:run
+   ```
+   ```bash
+   mvn -f client/web-client spring-boot:run
+   ```
+
+   Suggested start order: exchange-simulator, ingest, market-data, user, stream-gateways, api-gateway, web-client.
+   The second stream-gateway is optional locally; the api-gateway balances across whichever instances are up.
+
+Running a built jar directly? Add the JDK 25 flags that `spring-boot:run` and the Docker images already pass:
+
+```bash
+java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -jar server/ingest-service/target/ingest-service.jar
+```
+
+Every setting has a localhost default, overridable with environment variables
+(`KAFKA_BOOTSTRAP`, `POSTGRES_HOST`, `REDIS_HOST`, `JWT_SECRET`, `SERVER_PORT`, `INSTANCE_ID`, …).
+
+## Logs and tracing
+
+Each service writes to the console and to `logs/<service>/<service>.log`. Every line carries
+`[service,traceId,spanId]`:
+
+```
+2026-12-20T10:01:02.123+05:30  INFO [user-service,4bf92f3577b34da6a3ce929d0e0e4736,00f067aa0ba902b7] [user=…,sid=…] c.m.user.WatchlistService - Added JIO
+```
+
+REST responses return the trace ID in the `X-Trace-Id` header, and error bodies include it as well.
+To follow one request across every service:
+
+```bash
+grep -r 4bf92f3577b34da6a3ce929d0e0e4736 logs/
+```
+
+Set `MOCKSTOCKS_LOG_LEVEL=DEBUG` to log every tick at every hop. Expect a very large volume.
+Without it, only 1 tick in 1,000 (`TICK_SAMPLE_EVERY`) is logged along its whole path.
+
+## Load test
+
+```bash
+java -jar server/load-tester/target/load-tester.jar --load-test.clients=10000 --load-test.symbols-per-client=100
+```
+
+(The load-tester is built in step 9 of DESIGN.md §14.)
+
+## Troubleshooting
+
+- **Port already in use:** another local Postgres, Redis or Kafka is running. Stop it, or change the host port in `docker-compose.yml`.
+- **`podman compose` says "looking up compose provider failed":** install a provider (`brew install docker-compose`).
+- **Services can't reach Kafka from the host:** use `localhost:9092`. `kafka:29092` only works inside the compose network.
+- **Reset everything:** `docker compose --profile all down -v && rm -rf logs`

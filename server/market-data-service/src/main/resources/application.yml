@@ -1,0 +1,43 @@
+server:
+  port: ${SERVER_PORT:8083}
+  shutdown: graceful
+
+spring:
+  application:
+    name: market-data-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:mockstocks}
+    username: ${POSTGRES_USER:mockstocks}
+    password: ${POSTGRES_PASSWORD:mockstocks}
+  flyway:
+    schemas: market
+    default-schema: market
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      group-id: market-data
+      auto-offset-reset: latest
+    listener:
+      type: batch
+
+market-data:
+  db-batch-size: 500
+  db-flush-interval-ms: 1000
+  tick-retention-hours: 24
+
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  tracing:
+    sampling:
+      probability: 1.0

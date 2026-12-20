@@ -1,0 +1,23 @@
+server:
+  port: ${SERVER_PORT:8087}
+  shutdown: graceful
+
+spring:
+  application:
+    name: exchange-simulator
+
+exchange:
+  ticks-per-second: ${EXCHANGE_TICKS_PER_SECOND:1000}
+  feed-path: /feed
+  volatility: 0.0005
+  skew: 0.8
+  seed: 42
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  tracing:
+    sampling:
+      probability: 1.0

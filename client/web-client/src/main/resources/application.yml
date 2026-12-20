@@ -1,0 +1,17 @@
+server:
+  port: ${SERVER_PORT:8081}
+  shutdown: graceful
+
+spring:
+  application:
+    name: web-client
+
+logging:
+  file:
+    name: ${LOG_DIR:logs}/web-client/web-client.log
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

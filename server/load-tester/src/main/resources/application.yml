@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: load-tester
+  main:
+    web-application-type: none
+
+load-test:
+  base-url: ${LOADTEST_BASE_URL:http://localhost:8080}
+  clients: 1000
+  symbols-per-client: 100
+  ramp-seconds: 60
+
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  tracing:
+    sampling:
+      probability: 1.0

@@ -1,0 +1,40 @@
+server:
+  port: ${SERVER_PORT:8084}
+  shutdown: graceful
+
+spring:
+  application:
+    name: stream-gateway
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      # unique group per instance so every instance sees every tick (DESIGN.md §3.5)
+      group-id: stream-gateway-${INSTANCE_ID:${random.uuid}}
+      auto-offset-reset: latest
+      enable-auto-commit: false
+    listener:
+      observation-enabled: true
+
+mockstocks:
+  jwt:
+    secret: ${JWT_SECRET:dev-only-secret-change-me-at-least-32-bytes!!}
+  market-data-url: ${MARKET_DATA_URL:http://localhost:8083}
+  stream:
+    instance-id: ${INSTANCE_ID:local}
+    flush-interval-ms: 50
+    slow-consumer-flushes: 100
+    max-subscriptions: 100
+
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  tracing:
+    sampling:
+      probability: 1.0
