@@ -9,8 +9,9 @@ Users register, build a watchlist (up to 100 symbols) and see live prices over a
 
 > **Status:** working: the tick pipeline (exchange-simulator → ingest-service → Kafka `ticks`),
 > market-data-service (Redis latest prices, Postgres history, symbols and prices APIs) and
-> user-service (register, login with JWT, watchlist, `watchlist-events`).
-> stream-gateway, api-gateway and the UI are scaffolds, built step by step (DESIGN.md §14).
+> user-service (register, login with JWT, watchlist, `watchlist-events`) and
+> stream-gateway (client WebSocket: subscriptions, snapshots, merged fan-out, refresh notifications).
+> api-gateway and the UI are scaffolds, built step by step (DESIGN.md §14).
 
 ## See the tick pipeline
 
@@ -48,6 +49,18 @@ curl -s localhost:8082/api/watchlist -H "Authorization: Bearer $TOKEN"
 ```
 
 Each add or remove publishes a `watchlist-events` record (visible in Kafka UI).
+
+## Try the stream-gateway WebSocket
+
+With a token from user-service (above), connect to `ws://localhost:8084/ws/stream?token=$TOKEN&sid=tab-1`
+(e.g. with `websocat`) and send:
+
+```json
+{"type":"subscribe","reqId":"r1","symbols":["JIO","BFK"]}
+```
+
+You get `subscribed`, a `snapshot` with the latest prices, then `ticks` frames every 50 ms. Adding a symbol through
+the REST API from another tab (`X-Session-Id: tab-2`) sends this tab `{"type":"watchlist_changed",…}`.
 
 ## Services and ports
 

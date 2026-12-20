@@ -192,7 +192,9 @@ behind the Redis box in this drawing); Redis itself never reads Kafka.
 ### 3.5 stream-gateway (connection manager)
 
 - Spring WebFlux, reactive WebSocket on Netty: `GET /ws/stream?token=<jwt>&sid=<tabSessionId>`.
-- Validates the JWT at the handshake and binds `userId` and `sid` to the session.
+- Validates the JWT at the handshake and binds `userId` and `sid` to the session. A bad token gets an `error` message,
+  then close 1008. The connection's trace continues the handshake's `traceparent` (from the api-gateway); each client
+  message gets its own span in that trace.
 - Data structures, in memory per instance:
   - `symbol → Set<Session>`: subscriptions, looked up for every tick.
   - `session → Set<symbol>`: used on unsubscribe and disconnect, max 100.
@@ -508,6 +510,19 @@ The load-tester runs everything on one machine, so the generator, the gateways a
 same CPU. The expected local outcome is to validate correctness and latency at 10k connections with a reduced
 subscription mix, and report the measured throughput honestly. Full 1M deliveries/s needs the gateways and the load
 generator on separate hosts.
+
+### 10.6 Measured so far (one laptop, single stream-gateway instance)
+
+| Scenario | Result |
+|---|---|
+| 1k ticks/s, client on 100 symbols | p50 30 ms, p99 54 ms (exchange timestamp → client), ~4.4 ticks per frame, 0 out of order |
+| 20k ticks/s (20× the requirement), client on 100 symbols | p50 23 ms, p99 54 ms, ~43 ticks per frame (merging), 0 out of order |
+| Client that stops reading, at 20k ticks/s | Detected once socket buffers filled (~20 s); 99 skipped flushes, then closed with 1013. A healthy client alongside was unaffected. |
+| Snapshot sources | Memory when warm; Redis after a gateway restart; Postgres via market-data with Redis down |
+
+At 1k ticks/s a stalled client only produces ~4 KB/s, so it can take minutes to fill OS socket buffers before the
+server sees it as slow. Memory per stalled client is bounded meanwhile by the socket buffers and Netty's write buffer.
+The 10k-client numbers come from the load-tester (build step 9).
 
 ### 10.6 load-tester
 

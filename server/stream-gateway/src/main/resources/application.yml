@@ -9,6 +9,8 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      timeout: 500ms
+      connect-timeout: 500ms
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
     consumer:
@@ -28,6 +30,8 @@ mockstocks:
     flush-interval-ms: 50
     slow-consumer-flushes: 100
     max-subscriptions: 100
+    ping-interval-seconds: 30
+    idle-timeout-seconds: 90
 
 
 management:
