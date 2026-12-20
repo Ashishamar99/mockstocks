@@ -200,11 +200,15 @@ behind the Redis box in this drawing); Redis itself never reads Kafka.
   - `session → Set<symbol>`: used on unsubscribe and disconnect, max 100.
   - `userId → Set<Session>`: used for watchlist notifications.
   - `symbol → LastTick`: in-memory latest price, the first snapshot source.
-- **Kafka consumer** of `ticks` and `watchlist-events` with a **unique group per instance**
-  (`stream-gateway-${INSTANCE_ID}`), `auto.offset.reset=latest`, no offset commits. Every instance sees every
+- **Kafka consumer** of `ticks` and `watchlist-events` with a **new group on every start**
+  (`stream-gateway-${INSTANCE_ID}-<random>`), `auto.offset.reset=latest`, no offset commits. Every instance sees every
   message, which is required because any instance may hold a subscriber for any symbol.
-  `INSTANCE_ID` is set by compose (`sg-1`, `sg-2`), defaulting to a random UUID. Empty groups expire on their own
-  (`offsets.retention.minutes`), so restarts leave no lasting clutter.
+  A fixed group per instance was tried and rejected: after a crash the dead member stays in the group until the 45 s
+  session timeout, and the restarted instance gets no partitions (so its clients get no ticks) until then.
+  Groups without committed offsets are removed by Kafka once empty.
+- **Shutdown order:** stop accepting new WebSockets (refused with 1001) → close existing sessions with 1001 → stop Kafka →
+  stop the web server. `/actuator/health` includes readiness, so it reports `OUT_OF_SERVICE` from the start of shutdown
+  and the api-gateway's load balancer stops routing there at its next check.
 - Per tick: look up subscribers. **0 subscribers → drop** (counter `ticks.dropped.nosubs`).
   Otherwise write the tick into each session's pending buffer (section 7).
 - Per `watchlist-events` record: for each session of that user, **except** the one whose `sid == originSessionId`,
@@ -251,6 +255,11 @@ behind the Redis box in this drawing); Redis itself never reads Kafka.
   - Add or remove: REST call first, then `subscribe` or `unsubscribe` over the WS.
   - On `watchlist_changed`: a banner reading "Your watchlist was changed elsewhere", with a **Refresh** button.
 - **Reconnects:** exponential backoff (0.5 s → 10 s, with jitter), then re-subscribe to the whole watchlist.
+- **Dead connections:** the app sends `ping` every 30 s and expects `pong` within 10 s; otherwise it drops the socket and
+  reconnects, so a half-dead connection can't look "Live" for long. An expired token stops reconnects and returns to login.
+- **Caching:** static files are served with `Cache-Control: no-cache` plus an ETag (304 when unchanged), so a deploy is
+  picked up on the next page load. Files from a Spring Boot jar otherwise carry `Last-Modified: 1980` and no
+  `Cache-Control`, which browsers cache for months.
 
 ---
 
@@ -525,7 +534,8 @@ generator on separate hosts.
 | Client that stops reading, at 20k ticks/s | Detected once socket buffers filled (~20 s); 99 skipped flushes, then closed with 1013. A healthy client alongside was unaffected. |
 | Snapshot sources | Memory when warm; Redis after a gateway restart; Postgres via market-data with Redis down |
 | Through api-gateway, 4 clients × 100 symbols | Split 2/2 across two stream-gateways; p50 31 ms, p99 55 ms (vs 54 ms direct: the extra hop costs ~1 ms) |
-| One stream-gateway stopped | Its clients got 1001; within the 5 s health-check window 1 of 4 new connections still hit it, then all went to the survivor. Restarted, it rejoined rotation. |
+| One stream-gateway stopped (browser connected) | Browser reconnected to the other instance with a fresh snapshot 0.45 s after the 1001 close. A dying instance now refuses new WebSockets (1001), and health includes readiness and tick-partition assignment, so it leaves rotation at once. |
+| stream-gateway hard-killed and restarted | Gets its tick partitions within seconds (fresh consumer group per start); reports DOWN until then, so no clients are routed to it while it has no data. |
 
 At 1k ticks/s a stalled client only produces ~4 KB/s, so it can take minutes to fill OS socket buffers before the
 server sees it as slow. Memory per stalled client is bounded meanwhile by the socket buffers and Netty's write buffer.

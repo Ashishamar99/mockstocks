@@ -11,8 +11,20 @@ Users register, build a watchlist (up to 100 symbols) and see live prices over a
 > market-data-service (Redis latest prices, Postgres history, symbols and prices APIs) and
 > user-service (register, login with JWT, watchlist, `watchlist-events`) and
 > stream-gateway (client WebSocket: subscriptions, snapshots, merged fan-out, refresh notifications) and
-> api-gateway (single entry point on :8080: JWT check, routing, health-checked WebSocket load balancing).
-> The browser UI is still a placeholder page (build step 7).
+> api-gateway (single entry point on :8080: JWT check, routing, health-checked WebSocket load balancing) and
+> the browser UI (register/login, search, watchlist with live prices, refresh banner, auto-reconnect).
+> Remaining: running every service in Docker Compose (step 8) and the load-tester (step 9).
+
+## Using the app
+
+Open http://localhost:8080, create an account (name, email, password) and you're logged in.
+
+- **Search** tab: type 3+ characters to search the 1,000 symbols by symbol or name; **+ Watchlist** adds one.
+- **Watchlist** tab: the same search on top, your watchlist below with live prices (green/red flash on each change),
+  last update time and **Remove**. Up to 100 symbols.
+- The pill in the top bar shows the live connection: **Live**, **Reconnecting…** (automatic, with backoff) or **Offline**.
+- Change the watchlist in another tab or device and this tab shows a **Refresh** banner.
+- Error messages include a trace ID: `grep -r <traceId> logs/` finds the request in every service's log.
 
 ## See the tick pipeline
 

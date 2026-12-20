@@ -14,11 +14,15 @@ spring:
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
     consumer:
-      # unique group per instance so every instance sees every tick (DESIGN.md §3.5)
-      group-id: stream-gateway-${INSTANCE_ID:${random.uuid}}
+      # A new group on every start: each instance must see every tick, so it needs no group coordination.
+      # Reusing a fixed group after a crash would leave the dead member in it for the 45 s session timeout,
+      # during which the restarted instance gets no partitions and its clients get no ticks (DESIGN.md §3.5).
+      group-id: stream-gateway-${INSTANCE_ID:local}-${random.uuid}
       auto-offset-reset: latest
       enable-auto-commit: false
     listener:
+      # always start from the latest tick, so offsets are never committed (empty groups expire on their own)
+      ack-mode: manual
       observation-enabled: true
 
 mockstocks:
@@ -35,6 +39,13 @@ mockstocks:
 
 
 management:
+  health:
+    # /actuator/health turns OUT_OF_SERVICE as soon as shutdown starts, so api-gateway's
+    # health-checked load balancer stops sending new connections here
+    readinessstate:
+      enabled: true
+    livenessstate:
+      enabled: true
   endpoints:
     web:
       exposure:

@@ -24,6 +24,12 @@ public class SessionRegistry implements SmartLifecycle {
     private final ConcurrentHashMap<String, Set<ClientSession>> bySymbol = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Set<ClientSession>> byUser = new ConcurrentHashMap<>();
     private volatile boolean running;
+    private volatile boolean accepting = true;
+
+    /** False once shutdown has begun: new connections are turned away so they reconnect to another instance. */
+    public boolean isAccepting() {
+        return accepting;
+    }
 
     public void register(ClientSession s) {
         sessions.put(s.id(), s);
@@ -86,12 +92,14 @@ public class SessionRegistry implements SmartLifecycle {
     @Override
     public void start() {
         running = true;
+        accepting = true;
     }
 
     /** Graceful shutdown: tell every client to reconnect (1001), so they move to another instance. */
     @Override
     public void stop() {
         running = false;
+        accepting = false;
         int n = sessions.size();
         sessions.values().forEach(s -> s.close(CloseStatus.GOING_AWAY));
         log.info("Closed {} sessions with 1001 (going away)", n);

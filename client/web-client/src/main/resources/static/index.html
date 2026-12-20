@@ -4,10 +4,82 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>MockStocks</title>
+    <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-    <!-- Placeholder: login/register, Search and Watchlist tabs come in build step 7 (DESIGN.md §3.7). -->
-    <h1>MockStocks</h1>
-    <p>UI coming soon. If you can see this through <code>http://localhost:8080</code>, api-gateway → web-client routing works.</p>
+
+<!-- ============================================================ auth -->
+<main id="auth-view" class="auth" hidden>
+    <div class="auth-card">
+        <h1 class="brand">MockStocks</h1>
+        <p class="muted">Live prices for your watchlist.</p>
+
+        <form id="login-form" class="form" novalidate>
+            <h2>Log in</h2>
+            <label>Email <input name="email" type="email" autocomplete="username" required></label>
+            <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+            <p class="form-error" role="alert"></p>
+            <button type="submit" class="primary">Log in</button>
+            <p class="switch">New here? <a href="#" data-switch="register">Create an account</a></p>
+        </form>
+
+        <form id="register-form" class="form" novalidate hidden>
+            <h2>Create account</h2>
+            <label>Name <input name="name" autocomplete="name" maxlength="100" required></label>
+            <label>Email <input name="email" type="email" autocomplete="email" required></label>
+            <label>Password <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required>
+                <small class="muted">8 to 72 characters</small></label>
+            <p class="form-error" role="alert"></p>
+            <button type="submit" class="primary">Create account</button>
+            <p class="switch">Already registered? <a href="#" data-switch="login">Log in</a></p>
+        </form>
+    </div>
+</main>
+
+<!-- ============================================================ app -->
+<div id="app-view" hidden>
+    <header class="topbar">
+        <span class="brand">MockStocks</span>
+        <nav class="tabs" role="tablist">
+            <button role="tab" data-tab="search" aria-selected="true">Search</button>
+            <button role="tab" data-tab="watchlist" aria-selected="false">Watchlist <span id="wl-count" class="count">0</span></button>
+        </nav>
+        <span class="spacer"></span>
+        <span id="conn" class="conn conn-offline" title="Live price connection">Offline</span>
+        <span id="user-name" class="muted"></span>
+        <button id="logout" class="link">Log out</button>
+    </header>
+
+    <div id="banner" class="banner" hidden>
+        <span>Your watchlist was changed in another tab or device.</span>
+        <button id="banner-refresh" class="primary small">Refresh</button>
+        <button id="banner-close" class="link" aria-label="Dismiss">✕</button>
+    </div>
+
+    <section class="search-panel">
+        <input id="search" type="search" placeholder="Search 1,000 stocks by symbol or name…" autocomplete="off"
+               aria-label="Search stocks">
+        <p id="search-hint" class="muted small">Type at least 3 characters.</p>
+        <ul id="results" class="results"></ul>
+    </section>
+
+    <section id="watchlist-panel" hidden>
+        <div class="wl-head">
+            <h2>Watchlist</h2>
+            <span id="wl-capacity" class="muted small">0 / 100</span>
+        </div>
+        <p id="wl-empty" class="empty">Your watchlist is empty. Search above and add stocks to see live prices.</p>
+        <table id="wl-table" hidden>
+            <thead>
+            <tr><th>Symbol</th><th>Name</th><th class="num">Price</th><th class="num">Updated</th><th></th></tr>
+            </thead>
+            <tbody id="wl-body"></tbody>
+        </table>
+    </section>
+</div>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script type="module" src="app.js"></script>
 </body>
 </html>

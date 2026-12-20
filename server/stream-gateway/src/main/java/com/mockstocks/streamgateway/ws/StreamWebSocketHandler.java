@@ -54,6 +54,7 @@ public class StreamWebSocketHandler implements WebSocketHandler {
     private static final CloseStatus IDLE = new CloseStatus(1000, "idle timeout");
     private static final CloseStatus TOKEN_EXPIRED = new CloseStatus(1008, "token expired");
     private static final CloseStatus UNAUTHORIZED = new CloseStatus(1008, "unauthorized");
+    private static final CloseStatus SHUTTING_DOWN = new CloseStatus(1001, "server shutting down");
 
     private final JwtTokens jwt;
     private final SymbolCatalog catalog;
@@ -82,6 +83,11 @@ public class StreamWebSocketHandler implements WebSocketHandler {
     @Override
     public Mono<Void> handle(WebSocketSession ws) {
         HandshakeInfo hs = ws.getHandshakeInfo();
+        if (!registry.isAccepting()) {
+            // shutting down: the load balancer may still route here until its next health check
+            log.info("WS refused during shutdown remote={}", hs.getRemoteAddress());
+            return ws.close(SHUTTING_DOWN);
+        }
         MultiValueMap<String, String> query = UriComponentsBuilder.fromUri(hs.getUri()).build().getQueryParams();
         String sid = decode(query.getFirst("sid"));
         Span connection = propagator.extract(hs.getHeaders(), HttpHeaders::getFirst)

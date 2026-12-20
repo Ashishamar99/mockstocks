@@ -5,6 +5,13 @@ server:
 spring:
   application:
     name: web-client
+  web:
+    resources:
+      cache:
+        # always revalidate (ETag → 304), so a deploy is picked up on the next page load
+        cachecontrol:
+          no-cache: true
+        use-last-modified: false
 
 logging:
   file:
