@@ -8,6 +8,20 @@ pushed over a WebSocket.
 - `server/`: Maven multi-module backend (Java 25, Spring Boot 4.2.1, Spring Cloud 2026.0.1)
 - `client/web-client/`: Spring Boot app serving the browser UI (plain HTML/JS), built and run on its own
 
+## Test login
+
+A test account is created automatically on first start (Flyway migration
+`server/user-service/src/main/resources/db/migration/V2__seed_test_user.sql`):
+
+| Email | Password |
+|---|---|
+| `test.user@example.com` | `mockstocks-test-1` |
+
+It comes with a starter watchlist (AAPL, NVDA, GOOGL, MSFT, AMZN, JIO, RELIANCE, TCS), so live prices show right after
+logging in at http://localhost:8080. You can also register your own account from the login page.
+This account is for local development and demos only: remove the migration or change the password before any shared
+or public deployment.
+
 ## Prerequisites
 
 - **Docker Desktop**, or **Podman with a compose provider** (`brew install docker-compose`; then use
@@ -17,6 +31,10 @@ pushed over a WebSocket.
 - For local development only: **JDK 25** and **Maven 3.9+**.
 
 ## Quick start: everything in containers
+
+Run compose commands **from the repository root** (the folder with `docker-compose.yml`), or point at the file with
+`-f`, e.g. `docker compose -f /path/to/mockstocks/docker-compose.yml …`. Otherwise compose reports
+"no configuration file provided".
 
 ```bash
 docker compose --profile all up -d --build
@@ -37,11 +55,22 @@ After changing code, rebuild and restart just that service, e.g.:
 docker compose --profile all up -d --build user-service
 ```
 
-Stop everything (add `-v` to also delete the Postgres data):
+Stop everything, keeping the containers (fast restart with `up -d`):
+
+```bash
+docker compose --profile all stop
+```
+
+Stop and remove the containers (add `-v` to also delete the Postgres data, i.e. users and watchlists; the test account
+is recreated on the next start):
 
 ```bash
 docker compose --profile all down
 ```
+
+The UI needs the whole backend: login goes to user-service, the stock list to market-data-service, live prices
+through stream-gateway, ingest-service and exchange-simulator, all behind api-gateway. Starting only
+`web-client` and `exchange-simulator` shows the login page, but nothing behind it works, so use `--profile all`.
 
 ## Using the app
 
@@ -196,4 +225,8 @@ on separate machines.
 - **`podman compose` says "looking up compose provider failed":** install a provider (`brew install docker-compose`).
 - **Containers restart or get killed:** the VM is short of memory; give Docker/Podman more RAM (see Prerequisites).
 - **Services can't reach Kafka from the host:** use `localhost:9092`. `kafka:29092` only works inside the compose network.
+- **The UI looks out of date after a rebuild** (e.g. no "All stocks" list on the Search tab): your browser may still
+  hold a copy cached before the cache headers were fixed. Hard-refresh once (Cmd+Shift+R / Ctrl+Shift+R).
+  "All stocks" shows on the **Search** tab while the search box is empty.
+- **"no configuration file provided":** run compose from the repository root, or pass `-f path/to/docker-compose.yml`.
 - **Reset everything:** `docker compose --profile all down -v && rm -rf logs`
