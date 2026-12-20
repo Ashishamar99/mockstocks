@@ -15,12 +15,10 @@ spring:
               - uri: ${STREAM_GATEWAY_1_URI:http://localhost:8084}
               - uri: ${STREAM_GATEWAY_2_URI:http://localhost:8085}
     loadbalancer:
-      # Round-robin over instances whose /actuator/health is UP, checked every 5 s,
-      # so a dead stream-gateway stops receiving new connections.
-      configurations: health-check
-      health-check:
-        initial-delay: 0s
-        interval: 5s
+      # Round-robin over the stream-gateways whose /actuator/health is UP, polled in the background every 2 s
+      # (lb/HealthyInstancesSupplier). Built at startup so polling is warm before the first connection.
+      eager-load:
+        clients: stream-gateway
       cache:
         enabled: false
     gateway:
@@ -48,6 +46,8 @@ spring:
                 - Path=/**
 
 mockstocks:
+  stream-gateway:
+    health-interval: 2s
   jwt:
     secret: ${JWT_SECRET:dev-only-secret-change-me-at-least-32-bytes!!}
 

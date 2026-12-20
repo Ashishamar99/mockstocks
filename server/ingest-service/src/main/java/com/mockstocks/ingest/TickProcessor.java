@@ -32,6 +32,7 @@ public class TickProcessor {
     private final Tracer tracer;
     private final IngestStats stats;
     private final int sampleEvery;
+    private final long maxTickAgeMs;
     private final ThrottledLogger throttled = new ThrottledLogger(log, 10_000);
     private long count;
 
@@ -44,6 +45,7 @@ public class TickProcessor {
         this.tracer = tracer;
         this.stats = stats;
         this.sampleEvery = Math.max(1, props.tickSampleEvery());
+        this.maxTickAgeMs = props.maxTickAgeMs() > 0 ? props.maxTickAgeMs() : Long.MAX_VALUE;
     }
 
     public void process(ExchangeTick tick) {
@@ -54,6 +56,14 @@ public class TickProcessor {
         if (invalid.isPresent()) {
             stats.invalid.increment();
             throttled.warn("invalid", "Dropped invalid tick ({}): {}", invalid.get(), tick);
+            return;
+        }
+
+        long age = ingestTs - tick.exchangeTs();
+        if (age > maxTickAgeMs) {
+            // we fell behind (e.g. Kafka was down): an old price is useless to a real-time client
+            stats.tooOld.increment();
+            throttled.warn("too-old", "Dropped tick older than {} ms (age {} ms): pipeline is behind", maxTickAgeMs, age);
             return;
         }
 

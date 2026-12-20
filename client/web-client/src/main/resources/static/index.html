@@ -57,10 +57,19 @@
     </div>
 
     <section class="search-panel">
-        <input id="search" type="search" placeholder="Search 1,000 stocks by symbol or name…" autocomplete="off"
+        <input id="search" type="search" placeholder="Search stocks by symbol or company name…" autocomplete="off"
                aria-label="Search stocks">
         <p id="search-hint" class="muted small">Type at least 3 characters.</p>
         <ul id="results" class="results"></ul>
+
+        <section id="browse" hidden>
+            <div class="browse-head">
+                <h2>All stocks</h2>
+                <span id="browse-count" class="muted small"></span>
+            </div>
+            <div id="letters" class="letters" role="toolbar" aria-label="Filter by first letter"></div>
+            <ul id="browse-list" class="results"></ul>
+        </section>
     </section>
 
     <section id="watchlist-panel" hidden>

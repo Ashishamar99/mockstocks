@@ -3,19 +3,18 @@ spring:
     name: load-tester
   main:
     web-application-type: none
+    banner-mode: off
 
 load-test:
   base-url: ${LOADTEST_BASE_URL:http://localhost:8080}
-  clients: 1000
+  clients: 100
   symbols-per-client: 100
-  ramp-seconds: 60
-
+  ramp-seconds: 10
+  duration-seconds: 30
+  email: loadtest@example.com
+  password: ${LOADTEST_PASSWORD:loadtest-password-1}
 
 management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info,metrics
   tracing:
     sampling:
-      probability: 1.0
+      probability: 0.0

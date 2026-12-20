@@ -45,7 +45,7 @@ class WatchlistServiceTest {
     void addNormalizesSymbolAndPublishesEvent() {
         var item = service.add(userId, " jio ", "tab-1");
         assertThat(item.symbol()).isEqualTo("JIO");
-        assertThat(item.name()).isEqualTo("Jio Platforms (demo)");
+        assertThat(item.name()).isEqualTo("Jio Platforms");
         verify(events).publishEvent(new WatchlistChanged(userId, "JIO", WatchlistAction.ADDED, "tab-1"));
     }
 

@@ -12,8 +12,8 @@ spring:
       compression-type: lz4
       properties:
         linger.ms: 1
-        # fail fast instead of blocking the pipeline for 60 s while Kafka is unreachable
-        max.block.ms: 2000
+        # fail fast instead of blocking the pipeline while Kafka is unreachable (default 60 s)
+        max.block.ms: 200
     template:
       # adds a W3C traceparent header to each record (the trace ID is also in the payload)
       observation-enabled: true
@@ -22,6 +22,8 @@ ingest:
   exchange-feed-url: ${EXCHANGE_FEED_URL:ws://localhost:8087/feed}
   # 1 in N ticks is marked sampled and logged at INFO by every hop
   tick-sample-every: ${TICK_SAMPLE_EVERY:1000}
+  # ticks older than this are dropped as stale: after an outage, never publish minutes-old prices as live
+  max-tick-age-ms: ${MAX_TICK_AGE_MS:5000}
 
 
 management:

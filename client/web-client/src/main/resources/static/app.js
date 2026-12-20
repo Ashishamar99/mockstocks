@@ -14,6 +14,7 @@ const state = {
     prices: new Map(),           // symbol -> {p, ts, q, src}
     rows: new Map(),             // symbol -> {price, time} cells in the watchlist table
     tab: 'search',
+    letter: 'All',               // browse filter: All, A–Z or 0–9
     adding: new Set(),           // symbols with an add request in flight
     removing: new Set(),         // symbols with a remove request in flight
 };
@@ -155,6 +156,7 @@ function selectTab(tab) {
     state.tab = tab;
     document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
     $('watchlist-panel').hidden = tab !== 'watchlist';
+    renderResults(); // also refreshes the hint text and the browse list for this tab
 }
 
 // ================================================================ search
@@ -184,11 +186,12 @@ function search(query) {
 }
 
 function renderResults() {
+    renderBrowse();
     const query = $('search').value.trim();
     const list = $('results');
     list.replaceChildren();
     if (query.length < MIN_QUERY) {
-        $('search-hint').textContent = query.length ? `Type ${MIN_QUERY - query.length} more character${MIN_QUERY - query.length > 1 ? 's' : ''}.` : 'Type at least 3 characters.';
+        $('search-hint').textContent = query.length ? `Type ${MIN_QUERY - query.length} more character${MIN_QUERY - query.length > 1 ? 's' : ''}.` : (state.tab === 'search' ? 'Type at least 3 characters, or browse the full list below.' : 'Type at least 3 characters.');
         $('search-hint').hidden = false;
         return;
     }
@@ -197,18 +200,62 @@ function renderResults() {
     $('search-hint').textContent = `No stocks match “${query}”.`;
     const full = state.watchlist.size >= MAX_WATCHLIST;
 
-    for (const s of matches) {
-        const li = el('li', 'result');
-        li.append(el('span', 'sym', s.symbol), el('span', 'name', s.name));
-        const inList = state.watchlist.has(s.symbol);
-        const busy = state.adding.has(s.symbol);
-        const btn = el('button', inList ? 'small added' : 'small primary', inList ? 'Added ✓' : busy ? 'Adding…' : '+ Watchlist');
-        btn.disabled = inList || busy || full;
-        if (full && !inList) btn.title = `Watchlist limit of ${MAX_WATCHLIST} reached`;
-        btn.addEventListener('click', () => addSymbol(s.symbol));
-        li.append(btn);
-        list.append(li);
+    for (const s of matches) list.append(stockRow(s, full));
+}
+
+/** One stock row with its "+ Watchlist" button, used by search results and the browse list. */
+function stockRow(s, full) {
+    const li = el('li', 'result');
+    li.append(el('span', 'sym', s.symbol), el('span', 'name', s.name));
+    const inList = state.watchlist.has(s.symbol);
+    const busy = state.adding.has(s.symbol);
+    const btn = el('button', inList ? 'small added' : 'small primary', inList ? 'Added ✓' : busy ? 'Adding…' : '+ Watchlist');
+    btn.disabled = inList || busy || full;
+    if (full && !inList) btn.title = `Watchlist limit of ${MAX_WATCHLIST} reached`;
+    btn.addEventListener('click', () => addSymbol(s.symbol));
+    li.append(btn);
+    return li;
+}
+
+// ================================================================ browse all stocks
+
+const LETTERS = ['All', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', '0–9'];
+
+function firstChar(symbol) {
+    const c = symbol[0];
+    return c >= '0' && c <= '9' ? '0–9' : c;
+}
+
+/** The full list on the Search tab while no search is typed, so every subscribable stock can be seen. */
+function renderBrowse() {
+    const show = state.tab === 'search' && $('search').value.trim().length < MIN_QUERY && state.symbols.length > 0;
+    $('browse').hidden = !show;
+    if (!show) return;
+
+    const present = new Set(state.symbols.map(s => firstChar(s.symbol)));
+    const bar = $('letters');
+    bar.replaceChildren();
+    for (const l of LETTERS) {
+        const b = el('button', 'letter', l);
+        b.setAttribute('aria-pressed', String(l === state.letter));
+        b.disabled = l !== 'All' && !present.has(l);
+        b.addEventListener('click', () => {
+            state.letter = l;
+            renderBrowse();
+        });
+        bar.append(b);
     }
+
+    // letters first, numeric tickers (Tokyo, Seoul, Hong Kong…) last
+    const isNum = sym => firstChar(sym) === '0–9';
+    const sorted = [...state.symbols].sort((a, b) => isNum(a.symbol) - isNum(b.symbol) || a.symbol.localeCompare(b.symbol));
+    const shown = state.letter === 'All' ? sorted : sorted.filter(s => firstChar(s.symbol) === state.letter);
+    $('browse-count').textContent = state.letter === 'All'
+        ? `${state.symbols.length.toLocaleString()} stocks you can add`
+        : `${shown.length} of ${state.symbols.length.toLocaleString()} stocks`;
+    const full = state.watchlist.size >= MAX_WATCHLIST;
+    const list = $('browse-list');
+    list.replaceChildren(...shown.map(s => stockRow(s, full)));
 }
 
 async function addSymbol(symbol) {
@@ -291,7 +338,7 @@ function applyPrices(ticks) {
     }
 }
 
-const priceFormat = new Intl.NumberFormat('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const priceFormat = new Intl.NumberFormat(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const timeFormat = new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false});
 
 function paintPrice(symbol, prev) {
@@ -303,7 +350,7 @@ function paintPrice(symbol, prev) {
         row.time.textContent = 'waiting…';
         return;
     }
-    row.price.textContent = `₹${priceFormat.format(t.p)}`;
+    row.price.textContent = priceFormat.format(t.p);
     row.price.title = t.src === 'LIVE' ? 'Live price' : t.src === 'DB' ? 'Last stored price' : 'Latest known price';
     row.time.textContent = timeFormat.format(t.ts);
     if (prev && t.p !== prev.p) {

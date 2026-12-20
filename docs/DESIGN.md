@@ -161,6 +161,10 @@ behind the Redis box in this drawing); Redis itself never reads Kafka.
   One tick in N (`tracing.tick-sample-every=1000`) is marked `sampled=true` and logged at INFO by every hop.
 - Publishes to Kafka `ticks`, **key = symbol**, so each symbol's ticks stay in order within its partition.
   Producer: `acks=1`, `linger.ms=1`, `compression.type=lz4`.
+- **Too-old ticks are dropped** (`ingest.max-tick-age-ms=5000`, counted as `tooOld`): if the pipeline falls behind
+  (e.g. Kafka down), it never publishes minutes-old prices as live. Kafka sends fail after 200 ms (`max.block.ms`)
+  instead of blocking. Measured: Kafka stopped for 15 s → ~26k stale ticks dropped, feed lag back to 0 ms within
+  ~20 s of Kafka returning.
 - Scaling: one instance owns the feed connection. Sharding is covered in section 10.
 
 ### 3.3 market-data-service
@@ -227,9 +231,12 @@ behind the Redis box in this drawing); Redis itself never reads Kafka.
   | `/**` | web-client (static UI) |
 
 - `lb:ws://stream-gateway` uses Spring Cloud LoadBalancer with a **static instance list**
-  (`spring.cloud.discovery.client.simple.instances.stream-gateway[*].uri`), round-robin over instances whose
-  `/actuator/health` is UP, checked every 5 s. No service registry is needed. A stopped instance closes its clients with
-  1001 and drops out of rotation within one check interval; a restarted one rejoins the same way.
+  (`spring.cloud.discovery.client.simple.instances.stream-gateway[*].uri`), round-robin over the instances whose
+  `/actuator/health` is UP. No service registry is needed. Health is polled **in the background every 2 s** by
+  `lb/HealthyInstancesSupplier`, which logs each instance going UP/DOWN. (Spring Cloud's own health-check supplier
+  was tried and replaced: it only checks while a request is subscribed, so with caching off every connection took the
+  first partial result, which sent bursts to a single instance or returned 503.) A stopping instance reports DOWN at
+  once and closes its clients with 1001; a restarted one rejoins when its tick feed is assigned.
 - `/internal/**` returns 404 at the gateway (service-to-service only).
 - JWT check on everything except `/api/auth/**`, static UI files and `/actuator/health`. For WS the token comes from
   the `token` query parameter. It **removes any `X-User-Id` header the client sent**, then on success adds its own `X-User-Id`
@@ -513,7 +520,7 @@ The flush interval is the main setting that trades latency for throughput: 20 ms
 | A stream-gateway instance dies | Its clients disconnect | Clients reconnect with backoff to another instance and re-subscribe; snapshot comes from Redis |
 | Redis down | Snapshots fall back to in-memory, then Postgres | Live path unaffected |
 | Postgres down | History writes are retried, then dropped with ERROR logs; login and watchlist unavailable | Live ticks for connected users continue |
-| Kafka down | Live path stops | ingest buffers briefly then drops; gateways resume at the latest offset |
+| Kafka down | Live path stops | ingest drops ticks older than 5 s instead of queueing; after recovery it publishes fresh ticks only. Gateways resume at the latest offset. Infra containers restart automatically (`restart: unless-stopped`). |
 | ingest down | No new ticks | Restart; reconnects to the feed. Ordering state rebuilds from the next ticks. |
 | Lost `watchlist-events` record | A stale tab isn't told to refresh | Acceptable for the POC. Production: transactional outbox in user-service. |
 
@@ -535,19 +542,26 @@ generator on separate hosts.
 | Snapshot sources | Memory when warm; Redis after a gateway restart; Postgres via market-data with Redis down |
 | Through api-gateway, 4 clients × 100 symbols | Split 2/2 across two stream-gateways; p50 31 ms, p99 55 ms (vs 54 ms direct: the extra hop costs ~1 ms) |
 | One stream-gateway stopped (browser connected) | Browser reconnected to the other instance with a fresh snapshot 0.45 s after the 1001 close. A dying instance now refuses new WebSockets (1001), and health includes readiness and tick-partition assignment, so it leaves rotation at once. |
+| Load-tester, all in containers: 100 clients × 100 stocks, 30 s | 0 connection failures; ~8,500 ticks/s delivered, split ~50/50 across two stream-gateways; steady-state p50 30 ms, p99 52–59 ms; one 5 s window during warm-up reached p99 362 ms (overall p99 194 ms) |
 | stream-gateway hard-killed and restarted | Gets its tick partitions within seconds (fresh consumer group per start); reports DOWN until then, so no clients are routed to it while it has no data. |
 
 At 1k ticks/s a stalled client only produces ~4 KB/s, so it can take minutes to fill OS socket buffers before the
 server sees it as slow. Memory per stalled client is bounded meanwhile by the socket buffers and Netty's write buffer.
-The 10k-client numbers come from the load-tester (build step 9).
+The full 10k-client target is not run on a laptop: the load generator, both gateways, Kafka and the rest would share
+4 CPUs and 4 GB. The design numbers in §10.1–10.2 are what the architecture is sized for; the load-tester
+(`server/load-tester`) is the tool to measure them on separate hosts.
+
+**Local sizing:** the whole stack uses ~2.7 GB in containers. In a 4 GB VM there is no room left for an image build
+(the Maven stage needs ~1 GB): building while the stack ran got Kafka OOM-killed by the VM. Give the VM 6–8 GB, or
+stop the app containers before rebuilding.
 
 ### 10.6 load-tester
 
-- Separate Maven module and CLI (`java -jar load-tester.jar --clients 10000 --symbols-per-client 100 --ramp 60s`).
-- Setup: registers or logs in N test users through the API (bounded concurrency), or reuses a cached token file.
-- Each client opens a WS, subscribes to K symbols (uniform or Zipf-distributed), and records
+- Separate Maven module and CLI (`java -jar load-tester.jar --load-test.clients=100 --load-test.symbols-per-client=100 --load-test.ramp-seconds=10 --load-test.duration-seconds=30`).
+- Setup: registers (or reuses) one test account and logs in; all clients share its token (JWTs are stateless).
+- Each client opens a WS through the api-gateway, subscribes to K random symbols, and records
   `receiveTime − exchangeTs` per tick (same host clock).
-- Reports p50/p95/p99/max latency, ticks/s received, connects and disconnects, and errors, every 10 s and at the end.
+- Reports p50/p95/p99/max latency, ticks/s received, open connections, connect failures and server closes every 5 s, and a summary.
 
 ---
 
@@ -628,8 +642,8 @@ Prerequisites: JDK 25, Maven 3.9+, and **Docker Desktop, or Podman with a compos
 
 ## 15. Open questions
 
-1. **Symbol list:** synthetic but realistic-looking tickers (deterministic, seeded), plus a few recognisable demo names
-   such as `JIO`? Real NSE/BSE lists carry licensing and data-maintenance questions.
+1. ~~Symbol list~~ — decided: 1,000 real company names (US, India/NSE, Europe, Asia and others) with mock prices,
+   in `common/src/main/resources/symbols.csv`; Flyway `V3__real_company_symbols.sql` loads them.
 2. **JWT expiry:** 60 min with re-login is the assumption. Is that fine for the POC?
 3. **Price display:** show change vs the first price seen in the session, or only the last price with a ▲/▼ flash? (Only the flash is assumed.)
 4. **Latency target and flush interval:** the p99 < 100 ms target (N3) and the 50 ms flush interval are proposals, not agreed numbers.

@@ -20,6 +20,7 @@ public class IngestStats {
     final Counter published;
     final Counter invalid;
     final Counter stale;
+    final Counter tooOld;
     final Counter gaps;
     final Counter sendErrors;
     final Counter reconnects;
@@ -34,6 +35,7 @@ public class IngestStats {
         published = registry.counter("ingest.ticks", "outcome", "published");
         invalid = registry.counter("ingest.ticks", "outcome", "invalid");
         stale = registry.counter("ingest.ticks", "outcome", "stale");
+        tooOld = registry.counter("ingest.ticks", "outcome", "too_old");
         gaps = registry.counter("ingest.ticks", "outcome", "gap");
         sendErrors = registry.counter("ingest.ticks", "outcome", "send_error");
         reconnects = registry.counter("ingest.feed.reconnects");
@@ -51,8 +53,9 @@ public class IngestStats {
         long n = lagCount.sumThenReset();
         long sum = lagSumMs.sumThenReset();
         long max = lagMaxMs.getAndSet(0);
-        log.info("stats: received={} ({}/s) published={} invalid={} stale={} gaps={} sendErrors={} reconnects={} feedLagMs(avg={}, max={})",
+        log.info("stats: received={} ({}/s) published={} invalid={} stale={} tooOld={} gaps={} sendErrors={} reconnects={} feedLagMs(avg={}, max={})",
                 recv, (recv - lastReceived) / 10, (long) published.count(), (long) invalid.count(), (long) stale.count(),
+                (long) tooOld.count(),
                 (long) gaps.count(), (long) sendErrors.count(), (long) reconnects.count(), n == 0 ? 0 : sum / n, max);
         lastReceived = recv;
     }

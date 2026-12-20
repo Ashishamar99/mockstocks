@@ -1,102 +1,20 @@
 # MockStocks
 
-A real-time stock-tick proof of concept: a mock exchange emits ~1,000 ticks per second across 1,000 symbols.
-Users register, build a watchlist (up to 100 symbols) and see live prices over a WebSocket.
+A real-time stock-tick proof of concept. A mock exchange emits ~1,000 ticks per second across 1,000 stocks
+(real company names, mock prices). Users register, build a watchlist of up to 100 stocks and see live prices,
+pushed over a WebSocket.
 
 - Design, APIs and the scalability write-up: [docs/DESIGN.md](docs/DESIGN.md)
 - `server/`: Maven multi-module backend (Java 25, Spring Boot 4.2.1, Spring Cloud 2026.0.1)
 - `client/web-client/`: Spring Boot app serving the browser UI (plain HTML/JS), built and run on its own
 
-> **Status:** working: the tick pipeline (exchange-simulator → ingest-service → Kafka `ticks`),
-> market-data-service (Redis latest prices, Postgres history, symbols and prices APIs) and
-> user-service (register, login with JWT, watchlist, `watchlist-events`) and
-> stream-gateway (client WebSocket: subscriptions, snapshots, merged fan-out, refresh notifications) and
-> api-gateway (single entry point on :8080: JWT check, routing, health-checked WebSocket load balancing) and
-> the browser UI (register/login, search, watchlist with live prices, refresh banner, auto-reconnect).
-> Remaining: running every service in Docker Compose (step 8) and the load-tester (step 9).
-
-## Using the app
-
-Open http://localhost:8080, create an account (name, email, password) and you're logged in.
-
-- **Search** tab: type 3+ characters to search the 1,000 symbols by symbol or name; **+ Watchlist** adds one.
-- **Watchlist** tab: the same search on top, your watchlist below with live prices (green/red flash on each change),
-  last update time and **Remove**. Up to 100 symbols.
-- The pill in the top bar shows the live connection: **Live**, **Reconnecting…** (automatic, with backoff) or **Offline**.
-- Change the watchlist in another tab or device and this tab shows a **Refresh** banner.
-- Error messages include a trace ID: `grep -r <traceId> logs/` finds the request in every service's log.
-
-## See the tick pipeline
-
-With the `infra` profile up, start `exchange-simulator` and `ingest-service`, then open Kafka UI
-(http://localhost:8090) → Topics → `ticks`. About 1,000 messages/s arrive, keyed by symbol. Every 10 s ingest logs
-`stats: received=… (1000/s) published=… gaps=… feedLagMs(…)`, and 1 tick in 1,000 is logged with its trace ID at
-both the `received` and `published` steps.
-
-## Try market-data-service
-
-With the pipeline running, start `market-data-service` too. On :8083 directly, or through :8080 once api-gateway is built:
-
-```bash
-curl -s 'localhost:8083/api/symbols/search?q=jio'
-```
-```bash
-curl -s 'localhost:8083/api/prices?symbols=JIO,BFK'
-```
-
-Each price carries `src`: `CACHE` (Redis) or `DB` (Postgres fallback, e.g. while Redis is down).
-
-## Try user-service
-
-```bash
-curl -s -X POST localhost:8082/api/auth/register -H 'Content-Type: application/json' -d '{"name":"Ashish","email":"ash@example.com","password":"secret123"}'
-```
-```bash
-TOKEN=$(curl -s -X POST localhost:8082/api/auth/login -H 'Content-Type: application/json' -d '{"email":"ash@example.com","password":"secret123"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
-```
-```bash
-curl -s -X POST localhost:8082/api/watchlist -H "Authorization: Bearer $TOKEN" -H 'X-Session-Id: tab-1' -H 'Content-Type: application/json' -d '{"symbol":"JIO"}'
-```
-```bash
-curl -s localhost:8082/api/watchlist -H "Authorization: Bearer $TOKEN"
-```
-
-Each add or remove publishes a `watchlist-events` record (visible in Kafka UI).
-
-## Try the stream-gateway WebSocket
-
-With a token from user-service (above), connect to `ws://localhost:8084/ws/stream?token=$TOKEN&sid=tab-1`
-(e.g. with `websocat`) and send:
-
-```json
-{"type":"subscribe","reqId":"r1","symbols":["JIO","BFK"]}
-```
-
-You get `subscribed`, a `snapshot` with the latest prices, then `ticks` frames every 50 ms. Adding a symbol through
-the REST API from another tab (`X-Session-Id: tab-2`) sends this tab `{"type":"watchlist_changed",…}`.
-
-## Services and ports
-
-| Service | Port | Notes |
-|---|---|---|
-| api-gateway | **8080** | Open the app here: http://localhost:8080 |
-| web-client | 8081 | Static UI, reached through api-gateway |
-| user-service | 8082 | Register, login, watchlist |
-| market-data-service | 8083 | Symbols, latest prices, tick history |
-| stream-gateway | 8084, 8085 | Client WebSockets (2 instances) |
-| ingest-service | 8086 | Exchange feed → Kafka |
-| exchange-simulator | 8087 | WS feed at `/feed` |
-| Kafka UI | **8090** | http://localhost:8090 |
-| Kafka | 9092 | From the host; containers use `kafka:29092` |
-| Postgres | 5432 | db/user/password: `mockstocks` |
-| Redis | 6379 | |
-
 ## Prerequisites
 
-- **JDK 25** and **Maven 3.9+**
-- **Docker Desktop**, or **Podman with a compose provider**. Podman alone isn't enough: `podman compose` needs
-  `docker-compose` or `podman-compose` on the PATH (for example `brew install docker-compose`). With Podman, use
-  `podman compose` wherever this README says `docker compose`.
+- **Docker Desktop**, or **Podman with a compose provider** (`brew install docker-compose`; then use
+  `podman compose` wherever this README says `docker compose`).
+- Give the Docker/Podman VM **6–8 GB RAM**. The stack itself uses ~2.7 GB, but rebuilding images while it runs needs
+  another ~1 GB; in a 4 GB VM, stop the app containers before rebuilding or the VM may kill Kafka.
+- For local development only: **JDK 25** and **Maven 3.9+**.
 
 ## Quick start: everything in containers
 
@@ -104,13 +22,57 @@ the REST API from another tab (`X-Session-Id: tab-2`) sends this tab `{"type":"w
 docker compose --profile all up -d --build
 ```
 
-Then open http://localhost:8080 (the app) and http://localhost:8090 (Kafka UI).
+The first build takes ~2 minutes (Maven runs once for all services; the other images reuse that layer).
+After ~2 more minutes every service reports healthy:
+
+```bash
+docker compose --profile all ps
+```
+
+Then open **http://localhost:8080** (the app) and http://localhost:8090 (Kafka UI).
+
+After changing code, rebuild and restart just that service, e.g.:
+
+```bash
+docker compose --profile all up -d --build user-service
+```
 
 Stop everything (add `-v` to also delete the Postgres data):
 
 ```bash
 docker compose --profile all down
 ```
+
+## Using the app
+
+Create an account (name, email, password) and you're logged in.
+
+- **Search** tab: with nothing typed it lists **all 1,000 stocks**, A–Z with a letter filter, so you can see
+  everything you can add. Type 3+ characters to search by symbol or company name ("google" finds GOOGL).
+  **+ Watchlist** adds a stock.
+- **Watchlist** tab: the same search on top, your watchlist below with live prices (green/red flash on each change),
+  last update time and **Remove**. Up to 100 stocks.
+- The pill in the top bar shows the live connection: **Live**, **Reconnecting…** (automatic, with backoff) or **Offline**.
+- Change the watchlist in another tab or device and this tab shows a **Refresh** banner.
+- Error messages include a trace ID: `grep -r <traceId> logs/` finds the request in every service's log.
+
+## Services and ports
+
+| Service | Port | Notes |
+|---|---|---|
+| api-gateway | **8080** | The only app port published in the `all` profile: UI, REST and WebSocket |
+| web-client | 8081 | Static UI, reached through api-gateway |
+| user-service | 8082 | Register, login, watchlist |
+| market-data-service | 8083 | Symbols, latest prices, tick history |
+| stream-gateway | 8084, 8085 | Client WebSockets (2 instances, load-balanced by api-gateway) |
+| ingest-service | 8086 | Exchange feed → Kafka |
+| exchange-simulator | 8087 | WS feed at `/feed` |
+| Kafka UI | **8090** | http://localhost:8090 |
+| Kafka | 9092 | From the host; containers use `kafka:29092` |
+| Postgres | 5432 | db/user/password: `mockstocks` |
+| Redis | 6379 | |
+
+In the `all` profile the service ports (8081–8087) are reachable only inside the compose network.
 
 ## Development: infra in containers, services from IntelliJ or Maven
 
@@ -155,7 +117,7 @@ docker compose --profile all down
    ```
 
    Suggested start order: exchange-simulator, ingest, market-data, user, stream-gateways, api-gateway, web-client.
-   The second stream-gateway is optional locally; the api-gateway balances across whichever instances are up.
+   The second stream-gateway is optional locally; the api-gateway balances across whichever instances are healthy.
 
 Running a built jar directly? Add the JDK 25 flags that `spring-boot:run` and the Docker images already pass:
 
@@ -166,13 +128,42 @@ java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -j
 Every setting has a localhost default, overridable with environment variables
 (`KAFKA_BOOTSTRAP`, `POSTGRES_HOST`, `REDIS_HOST`, `JWT_SECRET`, `SERVER_PORT`, `INSTANCE_ID`, …).
 
+## APIs by hand
+
+Through the gateway on :8080 (in development mode the services' own ports work too):
+
+```bash
+curl -s -X POST localhost:8080/api/auth/register -H 'Content-Type: application/json' -d '{"name":"Ashish","email":"ash@example.com","password":"secret123"}'
+```
+```bash
+TOKEN=$(curl -s -X POST localhost:8080/api/auth/login -H 'Content-Type: application/json' -d '{"email":"ash@example.com","password":"secret123"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+```
+```bash
+curl -s -X POST localhost:8080/api/watchlist -H "Authorization: Bearer $TOKEN" -H 'X-Session-Id: tab-1' -H 'Content-Type: application/json' -d '{"symbol":"AAPL"}'
+```
+```bash
+curl -s 'localhost:8080/api/prices?symbols=AAPL,NVDA,JIO' -H "Authorization: Bearer $TOKEN"
+```
+
+Each price carries `src`: `CACHE` (Redis) or `DB` (Postgres fallback, e.g. while Redis is down). Each watchlist add
+or remove publishes a `watchlist-events` record (visible in Kafka UI).
+
+WebSocket: connect to `ws://localhost:8080/ws/stream?token=$TOKEN&sid=tab-1` (e.g. with `websocat`) and send:
+
+```json
+{"type":"subscribe","reqId":"r1","symbols":["AAPL","NVDA","JIO"]}
+```
+
+You get `subscribed`, a `snapshot` with the latest prices, then `ticks` frames every 50 ms.
+
 ## Logs and tracing
 
-Each service writes to the console and to `logs/<service>/<service>.log`. Every line carries
-`[service,traceId,spanId]`:
+Each service writes to the console and to `logs/<service>/<service>.log` (scaled services get one file per instance,
+e.g. `logs/stream-gateway/stream-gateway-1.log`). In containers `./logs` is mounted, so the files are on your machine.
+Every line carries `[service,traceId,spanId]`:
 
 ```
-2026-12-20T10:01:02.123+05:30  INFO [user-service,4bf92f3577b34da6a3ce929d0e0e4736,00f067aa0ba902b7] [user=…,sid=…] c.m.user.WatchlistService - Added JIO
+2026-12-20T10:01:02.123Z  INFO [user-service,4bf92f3577b34da6a3ce929d0e0e4736,00f067aa0ba902b7] [user=…,sid=…] c.m.u.w.WatchlistService - Watchlist add symbol=AAPL size=3
 ```
 
 REST responses return the trace ID in the `X-Trace-Id` header, and error bodies include it as well.
@@ -182,20 +173,27 @@ To follow one request across every service:
 grep -r 4bf92f3577b34da6a3ce929d0e0e4736 logs/
 ```
 
-Set `MOCKSTOCKS_LOG_LEVEL=DEBUG` to log every tick at every hop. Expect a very large volume.
-Without it, only 1 tick in 1,000 (`TICK_SAMPLE_EVERY`) is logged along its whole path.
+The tick pipeline logs a stats line every 10 s per service. Set `MOCKSTOCKS_LOG_LEVEL=DEBUG` to log every tick at
+every hop (a very large volume); by default 1 tick in 1,000 (`TICK_SAMPLE_EVERY`) is logged along its whole path.
 
 ## Load test
 
+A small smoke test against the running stack (build the jar first with `cd server && mvn -pl load-tester -am package -DskipTests`):
+
 ```bash
-java -jar server/load-tester/target/load-tester.jar --load-test.clients=10000 --load-test.symbols-per-client=100
+java -jar server/load-tester/target/load-tester.jar --load-test.clients=100 --load-test.symbols-per-client=100 --load-test.duration-seconds=30
 ```
 
-(The load-tester is built in step 9 of DESIGN.md §14.)
+It registers a test account, opens the clients through :8080 (ramped over 10 s), subscribes each to random stocks and
+prints latency percentiles every 5 s plus a `SUMMARY` line. On a laptop with the whole stack in a 4 GB VM:
+100 clients × 100 stocks → ~8,500 ticks/s delivered, p50 30 ms, p99 ~55 ms steady state.
+The architecture is sized for 10k clients (DESIGN.md §10); measuring that needs the gateways and the load generator
+on separate machines.
 
 ## Troubleshooting
 
 - **Port already in use:** another local Postgres, Redis or Kafka is running. Stop it, or change the host port in `docker-compose.yml`.
 - **`podman compose` says "looking up compose provider failed":** install a provider (`brew install docker-compose`).
+- **Containers restart or get killed:** the VM is short of memory; give Docker/Podman more RAM (see Prerequisites).
 - **Services can't reach Kafka from the host:** use `localhost:9092`. `kafka:29092` only works inside the compose network.
 - **Reset everything:** `docker compose --profile all down -v && rm -rf logs`

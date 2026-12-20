@@ -8,7 +8,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Duration;
 import java.util.List;
 
 @RestController
@@ -24,10 +23,14 @@ public class SymbolController {
         this.directory = directory;
     }
 
-    /** The full list (~40 KB). The UI downloads it once and searches locally. */
+    /**
+     * The full list (~40 KB). The UI downloads it once per page load and searches locally. {@code no-cache} plus
+     * an ETag (see {@code SymbolsEtagConfig}) makes the browser revalidate every time: a 304 when unchanged, and a
+     * changed symbol list shows up immediately instead of after a max-age expires.
+     */
     @GetMapping
     public ResponseEntity<List<SymbolDto>> all() {
-        return ResponseEntity.ok().cacheControl(CacheControl.maxAge(Duration.ofHours(1))).body(directory.all());
+        return ResponseEntity.ok().cacheControl(CacheControl.noCache()).body(directory.all());
     }
 
     @GetMapping("/search")

@@ -164,6 +164,14 @@ a { color: var(--accent); }
 .sym { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ---------------------------------------------------------------- browse all stocks */
+
+#browse { margin-top: 18px; padding-bottom: 40px; }
+.browse-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+.letters { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.letter { padding: 3px 8px; font-size: 0.8rem; min-width: 2em; }
+.letter[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+
 /* ---------------------------------------------------------------- watchlist */
 
 #watchlist-panel { padding-bottom: 40px; }
