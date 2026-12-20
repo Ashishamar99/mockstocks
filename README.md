@@ -10,8 +10,9 @@ Users register, build a watchlist (up to 100 symbols) and see live prices over a
 > **Status:** working: the tick pipeline (exchange-simulator → ingest-service → Kafka `ticks`),
 > market-data-service (Redis latest prices, Postgres history, symbols and prices APIs) and
 > user-service (register, login with JWT, watchlist, `watchlist-events`) and
-> stream-gateway (client WebSocket: subscriptions, snapshots, merged fan-out, refresh notifications).
-> api-gateway and the UI are scaffolds, built step by step (DESIGN.md §14).
+> stream-gateway (client WebSocket: subscriptions, snapshots, merged fan-out, refresh notifications) and
+> api-gateway (single entry point on :8080: JWT check, routing, health-checked WebSocket load balancing).
+> The browser UI is still a placeholder page (build step 7).
 
 ## See the tick pipeline
 
@@ -129,10 +130,10 @@ docker compose --profile all down
    mvn -f server/user-service spring-boot:run
    ```
    ```bash
-   mvn -f server/stream-gateway spring-boot:run
+   INSTANCE_ID=sg-1 LOG_NAME=stream-gateway-1 mvn -f server/stream-gateway spring-boot:run
    ```
    ```bash
-   SERVER_PORT=8085 INSTANCE_ID=sg-2 mvn -f server/stream-gateway spring-boot:run
+   SERVER_PORT=8085 INSTANCE_ID=sg-2 LOG_NAME=stream-gateway-2 mvn -f server/stream-gateway spring-boot:run
    ```
    ```bash
    mvn -f server/api-gateway spring-boot:run

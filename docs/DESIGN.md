@@ -222,8 +222,11 @@ behind the Redis box in this drawing); Redis itself never reads Kafka.
   | `/ws/stream` | `lb://stream-gateway` (WebSocket) |
   | `/**` | web-client (static UI) |
 
-- `lb://stream-gateway` uses Spring Cloud LoadBalancer with a **static instance list**
-  (`spring.cloud.discovery.client.simple.instances.stream-gateway[*].uri`), round-robin. No service registry is needed.
+- `lb:ws://stream-gateway` uses Spring Cloud LoadBalancer with a **static instance list**
+  (`spring.cloud.discovery.client.simple.instances.stream-gateway[*].uri`), round-robin over instances whose
+  `/actuator/health` is UP, checked every 5 s. No service registry is needed. A stopped instance closes its clients with
+  1001 and drops out of rotation within one check interval; a restarted one rejoins the same way.
+- `/internal/**` returns 404 at the gateway (service-to-service only).
 - JWT check on everything except `/api/auth/**`, static UI files and `/actuator/health`. For WS the token comes from
   the `token` query parameter. It **removes any `X-User-Id` header the client sent**, then on success adds its own `X-User-Id`
   for the downstream services, which trust it.
@@ -442,7 +445,9 @@ Reactive services (api-gateway, stream-gateway) enable `Hooks.enableAutomaticCon
 2026-12-20T10:01:02.123Z INFO  [user-service,4bf92f3577b34da6a3ce929d0e0e4736,00f067aa0ba902b7] [user=…,sid=…] c.m.user.WatchlistService - Added JIO to watchlist (size=12)
 ```
 
-- Console output, plus a rolling file at `logs/<service>/<service>.log` (100 MB × 5).
+- Console output, plus a rolling file at `logs/<service>/<service>.log` (100 MB × 5). Scaled services set `LOG_NAME`
+  so each instance has its own file (`logs/stream-gateway/stream-gateway-1.log`, `…-2.log`).
+- api-gateway writes one access-log line per request (logger `access`): method, path with `token` redacted, status, time.
 - In compose, `./logs` is mounted into every container, so one command finds a request across all services:
 
 ```bash
@@ -519,6 +524,8 @@ generator on separate hosts.
 | 20k ticks/s (20× the requirement), client on 100 symbols | p50 23 ms, p99 54 ms, ~43 ticks per frame (merging), 0 out of order |
 | Client that stops reading, at 20k ticks/s | Detected once socket buffers filled (~20 s); 99 skipped flushes, then closed with 1013. A healthy client alongside was unaffected. |
 | Snapshot sources | Memory when warm; Redis after a gateway restart; Postgres via market-data with Redis down |
+| Through api-gateway, 4 clients × 100 symbols | Split 2/2 across two stream-gateways; p50 31 ms, p99 55 ms (vs 54 ms direct: the extra hop costs ~1 ms) |
+| One stream-gateway stopped | Its clients got 1001; within the 5 s health-check window 1 of 4 new connections still hit it, then all went to the survivor. Restarted, it rejoined rotation. |
 
 At 1k ticks/s a stalled client only produces ~4 KB/s, so it can take minutes to fill OS socket buffers before the
 server sees it as slow. Memory per stalled client is bounded meanwhile by the socket buffers and Netty's write buffer.

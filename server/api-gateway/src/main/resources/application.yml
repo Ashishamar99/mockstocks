@@ -6,6 +6,7 @@ spring:
   application:
     name: api-gateway
   cloud:
+    # Static instance list: no service registry needed (DESIGN.md §3.6)
     discovery:
       client:
         simple:
@@ -13,20 +14,32 @@ spring:
             stream-gateway:
               - uri: ${STREAM_GATEWAY_1_URI:http://localhost:8084}
               - uri: ${STREAM_GATEWAY_2_URI:http://localhost:8085}
+    loadbalancer:
+      # Round-robin over instances whose /actuator/health is UP, checked every 5 s,
+      # so a dead stream-gateway stops receiving new connections.
+      configurations: health-check
+      health-check:
+        initial-delay: 0s
+        interval: 5s
+      cache:
+        enabled: false
     gateway:
       server:
         webflux:
+          httpclient:
+            connect-timeout: 2000
+            response-timeout: 10s
           routes:
             - id: user-service
               uri: ${USER_SERVICE_URI:http://localhost:8082}
               predicates:
-                - Path=/api/auth/**,/api/users/**,/api/watchlist/**
+                - Path=/api/auth/**,/api/users/**,/api/watchlist,/api/watchlist/**
             - id: market-data-service
               uri: ${MARKET_DATA_URI:http://localhost:8083}
               predicates:
-                - Path=/api/symbols/**,/api/prices/**
+                - Path=/api/symbols,/api/symbols/**,/api/prices,/api/prices/**
             - id: stream-gateway
-              uri: lb://stream-gateway
+              uri: lb:ws://stream-gateway
               predicates:
                 - Path=/ws/stream
             - id: web-client
@@ -37,7 +50,6 @@ spring:
 mockstocks:
   jwt:
     secret: ${JWT_SECRET:dev-only-secret-change-me-at-least-32-bytes!!}
-
 
 management:
   endpoints:

@@ -145,6 +145,7 @@ services:
     environment:
       <<: *app-env
       INSTANCE_ID: sg-1
+      LOG_NAME: stream-gateway-1
       SERVER_PORT: 8084
       MARKET_DATA_URL: http://market-data-service:8083
 
@@ -154,6 +155,7 @@ services:
     environment:
       <<: *app-env
       INSTANCE_ID: sg-2
+      LOG_NAME: stream-gateway-2
       SERVER_PORT: 8085
       MARKET_DATA_URL: http://market-data-service:8083
 
