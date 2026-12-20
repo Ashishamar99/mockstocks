@@ -182,7 +182,12 @@ behind the Redis box in this drawing); Redis itself never reads Kafka.
 - Passwords hashed with BCrypt. Email is unique and case-insensitive.
 - Issues JWTs (HS256, shared secret `JWT_SECRET`, 60 min expiry). Claims: `sub=userId`, `email`, `name`.
 - Watchlist: `GET/POST/DELETE /api/watchlist`, capped at 100 per user, symbol checked against the symbol table.
-- After each successful watchlist change, publishes to `watchlist-events` (key = userId). The POC publishes after the DB commit; the outbox pattern is noted in section 10.
+- Verifies `Authorization: Bearer <jwt>` on every request except `/api/auth/**` (it does not trust `X-User-Id`).
+- Login is timing-safe: an unknown email is compared against a dummy BCrypt hash, and both failures return the same 401.
+  Emails are stored lower-cased and logged masked (`a***@example.com`).
+- Adding to the watchlist locks the user row (`SELECT … FOR UPDATE`), so concurrent adds can't exceed 100.
+- After each successful watchlist change, publishes to `watchlist-events` (key = userId) **after the DB commit**
+  (`@TransactionalEventListener(AFTER_COMMIT)`), so a rolled-back change is never announced. The outbox pattern is noted in section 10.
 
 ### 3.5 stream-gateway (connection manager)
 
@@ -220,9 +225,10 @@ behind the Redis box in this drawing); Redis itself never reads Kafka.
 - JWT check on everything except `/api/auth/**`, static UI files and `/actuator/health`. For WS the token comes from
   the `token` query parameter. It **removes any `X-User-Id` header the client sent**, then on success adds its own `X-User-Id`
   for the downstream services, which trust it.
+- The api-gateway also forwards the `Authorization` header unchanged. **user-service verifies the JWT itself** and
+  ignores `X-User-Id`, so a forged header gets a 401 even when user-service is reached directly (e.g. in `infra` mode).
 - Only the api-gateway (8080) and Kafka UI (8090) publish ports in the `all` profile; other services are reachable only
-  inside the compose network. In `infra` mode (services run on the host), the service ports are directly reachable
-  and accept a forged `X-User-Id`. That is acceptable for local development only.
+  inside the compose network. market-data-service has no auth of its own; in `infra` mode its port is open on the host.
 - Starts the trace for every inbound request and returns `X-Trace-Id` on every response.
 - `/internal/**` paths are **not** routed.
 - Access logs redact the `token` query parameter.

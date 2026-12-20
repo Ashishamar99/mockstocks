@@ -9,7 +9,7 @@ spring:
     virtual:
       enabled: true
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:mockstocks}
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:mockstocks}?currentSchema=users
     username: ${POSTGRES_USER:mockstocks}
     password: ${POSTGRES_PASSWORD:mockstocks}
   jpa:
@@ -23,7 +23,12 @@ spring:
     default-schema: users
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        max.block.ms: 2000
     template:
+      # adds a W3C traceparent header so the stream-gateway continues the same trace
       observation-enabled: true
 
 mockstocks:

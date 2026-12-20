@@ -7,9 +7,10 @@ Users register, build a watchlist (up to 100 symbols) and see live prices over a
 - `server/`: Maven multi-module backend (Java 25, Spring Boot 4.2.1, Spring Cloud 2026.0.1)
 - `client/web-client/`: Spring Boot app serving the browser UI (plain HTML/JS), built and run on its own
 
-> **Status:** working: the tick pipeline (exchange-simulator → ingest-service → Kafka `ticks`) and
-> market-data-service (Redis latest prices, Postgres history, symbols and prices APIs).
-> user-service, stream-gateway, api-gateway and the UI are scaffolds, built step by step (DESIGN.md §14).
+> **Status:** working: the tick pipeline (exchange-simulator → ingest-service → Kafka `ticks`),
+> market-data-service (Redis latest prices, Postgres history, symbols and prices APIs) and
+> user-service (register, login with JWT, watchlist, `watchlist-events`).
+> stream-gateway, api-gateway and the UI are scaffolds, built step by step (DESIGN.md §14).
 
 ## See the tick pipeline
 
@@ -30,6 +31,23 @@ curl -s 'localhost:8083/api/prices?symbols=JIO,BFK'
 ```
 
 Each price carries `src`: `CACHE` (Redis) or `DB` (Postgres fallback, e.g. while Redis is down).
+
+## Try user-service
+
+```bash
+curl -s -X POST localhost:8082/api/auth/register -H 'Content-Type: application/json' -d '{"name":"Ashish","email":"ash@example.com","password":"secret123"}'
+```
+```bash
+TOKEN=$(curl -s -X POST localhost:8082/api/auth/login -H 'Content-Type: application/json' -d '{"email":"ash@example.com","password":"secret123"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+```
+```bash
+curl -s -X POST localhost:8082/api/watchlist -H "Authorization: Bearer $TOKEN" -H 'X-Session-Id: tab-1' -H 'Content-Type: application/json' -d '{"symbol":"JIO"}'
+```
+```bash
+curl -s localhost:8082/api/watchlist -H "Authorization: Bearer $TOKEN"
+```
+
+Each add or remove publishes a `watchlist-events` record (visible in Kafka UI).
 
 ## Services and ports
 
