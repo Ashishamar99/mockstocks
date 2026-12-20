@@ -9,7 +9,8 @@ spring:
     virtual:
       enabled: true
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:mockstocks}
+    # currentSchema: this service owns the "market" schema; reWriteBatchedInserts speeds up tick batches
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:mockstocks}?currentSchema=market&reWriteBatchedInserts=true
     username: ${POSTGRES_USER:mockstocks}
     password: ${POSTGRES_PASSWORD:mockstocks}
   flyway:
@@ -19,6 +20,9 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # fail fast when Redis is down instead of stalling the consumer for the 60 s default
+      timeout: 500ms
+      connect-timeout: 500ms
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
     consumer:
@@ -30,8 +34,8 @@ spring:
 market-data:
   db-batch-size: 500
   db-flush-interval-ms: 1000
+  db-queue-capacity: 100000
   tick-retention-hours: 24
-
 
 management:
   endpoints:

@@ -7,8 +7,9 @@ Users register, build a watchlist (up to 100 symbols) and see live prices over a
 - `server/`: Maven multi-module backend (Java 25, Spring Boot 4.2.1, Spring Cloud 2026.0.1)
 - `client/web-client/`: Spring Boot app serving the browser UI (plain HTML/JS), built and run on its own
 
-> **Status:** the tick pipeline works (exchange-simulator → ingest-service → Kafka `ticks`).
-> The other services are scaffolds, built step by step (DESIGN.md §14).
+> **Status:** working: the tick pipeline (exchange-simulator → ingest-service → Kafka `ticks`) and
+> market-data-service (Redis latest prices, Postgres history, symbols and prices APIs).
+> user-service, stream-gateway, api-gateway and the UI are scaffolds, built step by step (DESIGN.md §14).
 
 ## See the tick pipeline
 
@@ -16,6 +17,19 @@ With the `infra` profile up, start `exchange-simulator` and `ingest-service`, th
 (http://localhost:8090) → Topics → `ticks`. About 1,000 messages/s arrive, keyed by symbol. Every 10 s ingest logs
 `stats: received=… (1000/s) published=… gaps=… feedLagMs(…)`, and 1 tick in 1,000 is logged with its trace ID at
 both the `received` and `published` steps.
+
+## Try market-data-service
+
+With the pipeline running, start `market-data-service` too. On :8083 directly, or through :8080 once api-gateway is built:
+
+```bash
+curl -s 'localhost:8083/api/symbols/search?q=jio'
+```
+```bash
+curl -s 'localhost:8083/api/prices?symbols=JIO,BFK'
+```
+
+Each price carries `src`: `CACHE` (Redis) or `DB` (Postgres fallback, e.g. while Redis is down).
 
 ## Services and ports
 
