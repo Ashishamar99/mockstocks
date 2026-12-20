@@ -65,4 +65,6 @@ export const api = {
     watchlist: () => request('GET', '/api/watchlist'),
     addToWatchlist: symbol => request('POST', '/api/watchlist', {symbol}),
     removeFromWatchlist: symbol => request('DELETE', `/api/watchlist/${encodeURIComponent(symbol)}`),
+    /** Latest prices for up to 100 symbols: [{symbol, price, ts, seq, src}]. */
+    prices: symbols => request('GET', `/api/prices?symbols=${symbols.map(encodeURIComponent).join(',')}`),
 };

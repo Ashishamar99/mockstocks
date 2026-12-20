@@ -551,9 +551,11 @@ The full 10k-client target is not run on a laptop: the load generator, both gate
 4 CPUs and 4 GB. The design numbers in §10.1–10.2 are what the architecture is sized for; the load-tester
 (`server/load-tester`) is the tool to measure them on separate hosts.
 
-**Local sizing:** the whole stack uses ~2.7 GB in containers. In a 4 GB VM there is no room left for an image build
-(the Maven stage needs ~1 GB): building while the stack ran got Kafka OOM-killed by the VM. Give the VM 6–8 GB, or
-stop the app containers before rebuilding.
+**Local sizing:** every JVM runs with heap at 50% of its container limit, Serial GC and capped metaspace, code cache
+and direct memory (`server/Dockerfile`); Kafka has a 384 MB heap. The whole stack then uses ~2.6 GB. Run it in a
+**6 GB VM**: in a 4 GB VM it used ~3.3 GB before this trimming, the VM ran out of memory and the kernel killed Kafka
+six times in a row (which also left Kafka UI unable to list topics). Measured fresh run in 6 GB: all containers
+healthy 52 s after `up`, ~2.5 GB of the VM still free.
 
 ### 10.6 load-tester
 

@@ -26,8 +26,9 @@ or public deployment.
 
 - **Docker Desktop**, or **Podman with a compose provider** (`brew install docker-compose`; then use
   `podman compose` wherever this README says `docker compose`).
-- Give the Docker/Podman VM **6–8 GB RAM**. The stack itself uses ~2.7 GB, but rebuilding images while it runs needs
-  another ~1 GB; in a 4 GB VM, stop the app containers before rebuilding or the VM may kill Kafka.
+- Give the Docker/Podman VM **6 GB RAM** (Podman: `podman machine stop`, `podman machine set --memory 6144`,
+  `podman machine start`). The stack uses ~2.6 GB and rebuilding images while it runs needs ~1 GB more. In a 4 GB VM
+  the kernel ran out of memory and kept killing Kafka, which also left Kafka UI stuck loading.
 - For local development only: **JDK 25** and **Maven 3.9+**.
 
 ## Quick start: everything in containers
@@ -41,7 +42,7 @@ docker compose --profile all up -d --build
 ```
 
 The first build takes ~2 minutes (Maven runs once for all services; the other images reuse that layer).
-After ~2 more minutes every service reports healthy:
+About a minute later every service reports healthy (52 s on a fresh run):
 
 ```bash
 docker compose --profile all ps
@@ -77,7 +78,9 @@ through stream-gateway, ingest-service and exchange-simulator, all behind api-ga
 Create an account (name, email, password) and you're logged in.
 
 - **Search** tab: with nothing typed it lists **all 1,000 stocks**, A–Z with a letter filter, so you can see
-  everything you can add. Type 3+ characters to search by symbol or company name ("google" finds GOOGL).
+  everything you can add. Each row shows the **current price** (refreshed every 5 s; live for watchlist stocks).
+  The list loads lazily: scroll to the end for the next batch; the **Load 10 / 20 / 30** buttons at the bottom right set
+  the batch size. Type 3+ characters to search by symbol or company name ("google" finds GOOGL).
   **+ Watchlist** adds a stock.
 - **Watchlist** tab: the same search on top, your watchlist below with live prices (green/red flash on each change),
   last update time and **Remove**. Up to 100 stocks.
@@ -223,7 +226,9 @@ on separate machines.
 
 - **Port already in use:** another local Postgres, Redis or Kafka is running. Stop it, or change the host port in `docker-compose.yml`.
 - **`podman compose` says "looking up compose provider failed":** install a provider (`brew install docker-compose`).
-- **Containers restart or get killed:** the VM is short of memory; give Docker/Podman more RAM (see Prerequisites).
+- **Containers restart or get killed, or Kafka UI spins on "Topics":** the VM is short of memory and the kernel
+  killed Kafka (`podman inspect mockstocks-kafka-1 --format '{{.State.OOMKilled}}'` says `true`). Give the VM 6 GB
+  (see Prerequisites).
 - **Services can't reach Kafka from the host:** use `localhost:9092`. `kafka:29092` only works inside the compose network.
 - **The UI looks out of date after a rebuild** (e.g. no "All stocks" list on the Search tab): your browser may still
   hold a copy cached before the cache headers were fixed. Hard-refresh once (Cmd+Shift+R / Ctrl+Shift+R).

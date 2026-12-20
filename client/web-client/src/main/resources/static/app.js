@@ -4,6 +4,8 @@ import {PriceStream} from './stream.js';
 const MIN_QUERY = 3;
 const MAX_RESULTS = 20;
 const MAX_WATCHLIST = 100;
+const QUOTE_REFRESH_MS = 5_000;
+const PRICES_PER_REQUEST = 100;   // /api/prices limit
 
 const $ = id => document.getElementById(id);
 
@@ -15,6 +17,10 @@ const state = {
     rows: new Map(),             // symbol -> {price, time} cells in the watchlist table
     tab: 'search',
     letter: 'All',               // browse filter: All, A–Z or 0–9
+    pageSize: 10,                // browse list: stocks loaded per batch (10, 20 or 30)
+    browseShown: 10,             // browse list: how many are rendered so far
+    quotes: new Map(),           // symbol -> {p, ts, q}: REST prices for rows not on the watchlist
+    priceCells: {search: new Map(), browse: new Map()}, // symbol -> price element in each list
     adding: new Set(),           // symbols with an add request in flight
     removing: new Set(),         // symbols with a remove request in flight
 };
@@ -95,6 +101,8 @@ function logout(message) {
     auth.clear();
     state.watchlist.clear();
     state.prices.clear();
+    state.quotes.clear();
+    clearInterval(quoteTimer);
     $('banner').hidden = true;
     showAuth(message);
 }
@@ -123,6 +131,8 @@ async function startApp(session) {
         onError: msg => toast(msg, 'error'),
     });
     stream.start();
+    clearInterval(quoteTimer);
+    quoteTimer = setInterval(refreshVisibleQuotes, QUOTE_REFRESH_MS);
 
     try {
         const [symbols] = await Promise.all([
@@ -190,6 +200,7 @@ function renderResults() {
     const query = $('search').value.trim();
     const list = $('results');
     list.replaceChildren();
+    state.priceCells.search.clear();
     if (query.length < MIN_QUERY) {
         $('search-hint').textContent = query.length ? `Type ${MIN_QUERY - query.length} more character${MIN_QUERY - query.length > 1 ? 's' : ''}.` : (state.tab === 'search' ? 'Type at least 3 characters, or browse the full list below.' : 'Type at least 3 characters.');
         $('search-hint').hidden = false;
@@ -200,13 +211,17 @@ function renderResults() {
     $('search-hint').textContent = `No stocks match “${query}”.`;
     const full = state.watchlist.size >= MAX_WATCHLIST;
 
-    for (const s of matches) list.append(stockRow(s, full));
+    for (const s of matches) list.append(stockRow(s, full, 'search'));
+    fetchQuotes(matches.map(s => s.symbol));
 }
 
-/** One stock row with its "+ Watchlist" button, used by search results and the browse list. */
-function stockRow(s, full) {
+/** One stock row: symbol, name, current price and "+ Watchlist", used by search results and the browse list. */
+function stockRow(s, full, list) {
     const li = el('li', 'result');
-    li.append(el('span', 'sym', s.symbol), el('span', 'name', s.name));
+    const price = el('span', 'qprice num', '—');
+    state.priceCells[list].set(s.symbol, price);
+    paintQuote(s.symbol, price, null);
+    li.append(el('span', 'sym', s.symbol), el('span', 'name', s.name), price);
     const inList = state.watchlist.has(s.symbol);
     const busy = state.adding.has(s.symbol);
     const btn = el('button', inList ? 'small added' : 'small primary', inList ? 'Added ✓' : busy ? 'Adding…' : '+ Watchlist');
@@ -230,7 +245,13 @@ function firstChar(symbol) {
 function renderBrowse() {
     const show = state.tab === 'search' && $('search').value.trim().length < MIN_QUERY && state.symbols.length > 0;
     $('browse').hidden = !show;
-    if (!show) return;
+    $('page-size').hidden = !show;
+    if (!show) {
+        browseObserver?.disconnect();
+        state.priceCells.browse.clear();
+        return;
+    }
+    paintPageSize();
 
     const present = new Set(state.symbols.map(s => firstChar(s.symbol)));
     const bar = $('letters');
@@ -241,6 +262,7 @@ function renderBrowse() {
         b.disabled = l !== 'All' && !present.has(l);
         b.addEventListener('click', () => {
             state.letter = l;
+            state.browseShown = state.pageSize;
             renderBrowse();
         });
         bar.append(b);
@@ -250,12 +272,103 @@ function renderBrowse() {
     const isNum = sym => firstChar(sym) === '0–9';
     const sorted = [...state.symbols].sort((a, b) => isNum(a.symbol) - isNum(b.symbol) || a.symbol.localeCompare(b.symbol));
     const shown = state.letter === 'All' ? sorted : sorted.filter(s => firstChar(s.symbol) === state.letter);
-    $('browse-count').textContent = state.letter === 'All'
-        ? `${state.symbols.length.toLocaleString()} stocks you can add`
-        : `${shown.length} of ${state.symbols.length.toLocaleString()} stocks`;
+    browseItems = shown;
+    renderBrowseList();
+}
+
+let browseItems = [];
+let browseObserver = null;
+
+/** Renders the first `browseShown` stocks; a sentinel at the end loads the next batch when scrolled into view. */
+function renderBrowseList() {
     const full = state.watchlist.size >= MAX_WATCHLIST;
+    const visible = browseItems.slice(0, state.browseShown);
+    state.priceCells.browse.clear();
     const list = $('browse-list');
-    list.replaceChildren(...shown.map(s => stockRow(s, full)));
+    list.replaceChildren(...visible.map(s => stockRow(s, full, 'browse')));
+    $('browse-count').textContent = `Showing ${visible.length} of ${browseItems.length.toLocaleString()}`
+        + (state.letter === 'All' ? ' stocks you can add' : ` stocks starting with ${state.letter}`);
+
+    browseObserver?.disconnect();
+    if (visible.length < browseItems.length) {
+        const more = el('li', 'load-more muted small', `Scroll for ${Math.min(state.pageSize, browseItems.length - visible.length)} more…`);
+        list.append(more);
+        browseObserver = new IntersectionObserver(entries => {
+            if (entries.some(e => e.isIntersecting)) {
+                state.browseShown += state.pageSize;
+                renderBrowseList();
+            }
+        }, {rootMargin: '120px'});
+        browseObserver.observe(more);
+    }
+    fetchQuotes(visible.map(s => s.symbol));
+}
+
+// ---------------------------------------------------------------- page size (10 / 20 / 30)
+
+document.querySelectorAll('#page-size [data-size]').forEach(b => b.addEventListener('click', () => {
+    state.pageSize = Number(b.dataset.size);
+    state.browseShown = state.pageSize;
+    paintPageSize();
+    renderBrowseList();
+    $('browse').scrollIntoView({block: 'start', behavior: 'smooth'});
+}));
+
+function paintPageSize() {
+    document.querySelectorAll('#page-size [data-size]').forEach(b =>
+        b.setAttribute('aria-pressed', String(Number(b.dataset.size) === state.pageSize)));
+}
+
+// ---------------------------------------------------------------- prices for list rows
+
+let quoteTimer;
+
+/** Live price for watchlist stocks, otherwise the last REST quote. */
+function currentPrice(symbol) {
+    return state.prices.get(symbol) ?? state.quotes.get(symbol);
+}
+
+function paintQuote(symbol, cell, prev) {
+    const t = currentPrice(symbol);
+    if (!t) return;
+    cell.textContent = priceFormat.format(t.p);
+    cell.title = `Updated ${timeFormat.format(t.ts)}`;
+    if (prev && t.p !== prev.p) {
+        cell.classList.remove('up', 'down');
+        void cell.offsetWidth; // restart the flash animation
+        cell.classList.add(t.p > prev.p ? 'up' : 'down');
+    }
+}
+
+function paintQuoteCells(symbol, prev) {
+    for (const cells of Object.values(state.priceCells)) {
+        const cell = cells.get(symbol);
+        if (cell) paintQuote(symbol, cell, prev);
+    }
+}
+
+/** Fetches REST prices for symbols not streamed live (the watchlist ones are), 100 per request. */
+async function fetchQuotes(symbols) {
+    const wanted = [...new Set(symbols)].filter(s => !state.prices.has(s));
+    for (let i = 0; i < wanted.length; i += PRICES_PER_REQUEST) {
+        try {
+            const rows = await api.prices(wanted.slice(i, i + PRICES_PER_REQUEST));
+            for (const r of rows) {
+                const prev = currentPrice(r.symbol);
+                const old = state.quotes.get(r.symbol);
+                if (old && r.seq <= old.q) continue;
+                state.quotes.set(r.symbol, {p: r.price, ts: r.ts, q: r.seq});
+                paintQuoteCells(r.symbol, prev);
+            }
+        } catch {
+            // prices are a nice-to-have here; the next refresh tries again
+        }
+    }
+}
+
+function refreshVisibleQuotes() {
+    if (document.hidden || !auth.load()) return;
+    fetchQuotes([...state.priceCells.search.keys(), ...state.priceCells.browse.keys()]);
 }
 
 async function addSymbol(symbol) {
@@ -333,8 +446,10 @@ function applyPrices(ticks) {
     for (const t of ticks) {
         const prev = state.prices.get(t.s);
         if (prev && t.q <= prev.q) continue; // never show an older price (the server guarantees this too)
+        const listPrev = currentPrice(t.s);
         state.prices.set(t.s, t);
         paintPrice(t.s, prev);
+        paintQuoteCells(t.s, listPrev);
     }
 }
 
